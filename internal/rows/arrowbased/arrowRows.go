@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql/driver"
+	"fmt"
 	"io"
 	"time"
 
@@ -503,11 +504,35 @@ func tColumnDescToArrowField(columnDesc *cli_service.TColumnDesc, arrowConfig *c
 	}
 
 	arrowField := arrow.Field{
-		Name: columnDesc.ColumnName,
-		Type: arrowDataType,
+		Name:     columnDesc.ColumnName,
+		Type:     arrowDataType,
+		Metadata: sparkMetadataFromColumnDesc(columnDesc),
 	}
 
 	return arrowField, nil
+}
+
+// sparkMetadataFromColumnDesc synthesizes Spark:DataType:SqlName metadata from
+// a thrift TColumnDesc. This ensures the locally-built schema (used when the
+// server omits ArrowSchema bytes) carries the same metadata as the
+// server-provided schema.
+func sparkMetadataFromColumnDesc(col *cli_service.TColumnDesc) arrow.Metadata {
+	sqlName := sparkSqlNameFromColumnDesc(col)
+	return arrow.MetadataFrom(map[string]string{
+		"Spark:DataType:SqlName": sqlName,
+	})
+}
+
+// sparkSqlNameFromColumnDesc derives the Spark SQL type name from thrift type info.
+func sparkSqlNameFromColumnDesc(col *cli_service.TColumnDesc) string {
+	tType := rowscanner.GetDBTypeID(col)
+	if tType == cli_service.TTypeId_DECIMAL_TYPE {
+		scale, precision, err := getDecimalScalePrecision(col)
+		if err == nil {
+			return fmt.Sprintf("DECIMAL(%d,%d)", precision, scale)
+		}
+	}
+	return rowscanner.GetDBTypeName(col)
 }
 
 // Build a slice of columnInfo using the arrow schema and the thrift schema
